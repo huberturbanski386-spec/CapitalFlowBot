@@ -1,0 +1,40 @@
+name: CapitalFlow Monitor
+
+on:
+  schedule:
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  run-bot:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Pobierz kod
+        uses: actions/checkout@v4
+
+      - name: Ustaw Pythona
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Zainstaluj biblioteki i Chromium
+        run: |
+          pip install playwright requests
+          playwright install chromium
+          playwright install-deps
+
+      - name: Uruchom skrypt bota
+        env:
+          DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
+        run: python bot.py
+
+      - name: Zapisz stan danych (brak duplikatów)
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "bot@example.com"
+          git add stan_danych.json || true
+          git commit -m "Aktualizacja stanu" || exit 0
+          git push
