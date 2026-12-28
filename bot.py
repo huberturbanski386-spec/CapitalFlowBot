@@ -70,7 +70,7 @@ async def scrape_capitalflow():
                 current_hash = get_hash(insider_text)
                 if state.get("insider_img_hash") != current_hash:
                     await page.locator("[data-shot-insider='true']").screenshot(path="insiderzy.png")
-                    send_discord_image("📊 Insiderzy spółek USA — Aktualizacja", "insiderzy.png")
+                    send_discord_image("📊 Insiderzy spółek USA — Aktualizacja transakcji", "insiderzy.png")
                     state["insider_img_hash"] = current_hash
         except Exception as e:
             print(f"Błąd Insiderzy: {e}")
@@ -123,7 +123,16 @@ async def scrape_capitalflow():
         except Exception as e:
             print(f"Błąd Kalendarz: {e}")
 
-        # CZĘŚĆ B: WYKRESY + 4 KARTY FORMACJI POD SPODEM
+        # CZĘŚĆ B: WYKRESY — OKAZJE POD KUPNO (LONG) I POD SPADKI (SHORT)
+        sygnaly_long = (
+            "wybicie górą", "trójkąt zwyżkujący", "odwrócona głowa z ramionami",
+            "podwójne dno", "klin zniżkujący", "flaga byka"
+        )
+        sygnaly_short = (
+            "wybicie dołem", "trójkąt zniżkujący", "głowa z ramionami",
+            "podwójny szczyt", "klin zwyżkujący", "flaga niedźwiedzia"
+        )
+
         try:
             wykresy_btn = page.get_by_text("Wykresy", exact=True).first
             if await wykresy_btn.count() > 0:
@@ -166,6 +175,21 @@ async def scrape_capitalflow():
                         }""", aktywo)
 
                         if chart_info and chart_info["height"] > 300:
+                            tekst_wykresu = chart_info["text"].lower()
+                            ma_long = any(s in tekst_wykresu for s in sygnaly_long)
+                            ma_short = any(s in tekst_wykresu for s in sygnaly_short)
+
+                            if not ma_long and not ma_short:
+                                print(f"Pomijam {aktywo} — brak formacji LONG/SHORT")
+                                continue
+
+                            if ma_long and ma_short:
+                                naglowek = f"🟡 ⚡ {aktywo} — Okazja LONG & SHORT"
+                            elif ma_long:
+                                naglowek = f"🟢 📈 {aktywo} — Okazja pod KUPNO (LONG)"
+                            else:
+                                naglowek = f"🔴 📉 {aktywo} — Okazja pod SPADKI (SHORT)"
+
                             key = f"chart_img_{aktywo}"
                             current_hash = get_hash(chart_info["text"])
                             if state.get(key) != current_hash:
@@ -180,15 +204,5 @@ async def scrape_capitalflow():
                                     },
                                     full_page=True
                                 )
-                                send_discord_image(f"📈 {aktywo}", filename)
+                                send_discord_image(naglowek, filename)
                                 state[key] = current_hash
-                except Exception as e:
-                    print(f"Błąd wykresu {aktywo}: {e}")
-        except Exception as e:
-            print(f"Błąd przejścia do Wykresów: {e}")
-
-        save_state(state)
-        await browser.close()
-
-if __name__ == "__main__":
-    asyncio.run(scrape_capitalflow())
