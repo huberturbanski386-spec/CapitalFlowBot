@@ -48,8 +48,8 @@ async def scrape_capitalflow():
                 await global_btn.click()
                 await page.wait_for_timeout(3000)
 
-            # 1. TYLKO KARTA: INSIDERZY SPÓŁEK USA
-            insider_box = await page.evaluate("""() => {
+            # 1. SZEROKI SCREEN KARTY: INSIDERZY SPÓŁEK USA
+            insider_text = await page.evaluate("""() => {
                 const el = Array.from(document.querySelectorAll('*')).find(e => e.textContent.trim() === 'Insiderzy spółek USA');
                 if (!el) return null;
                 let card = el.parentElement;
@@ -62,30 +62,26 @@ async def scrape_capitalflow():
                     card = card.parentElement;
                 }
                 if (!card) return null;
-                card.style.zoom = '1.35';
-                const rect = card.getBoundingClientRect();
-                return { x: rect.x, y: rect.y + window.scrollY, width: rect.width, height: rect.height, text: card.innerText };
+
+                // Poszerzamy kartę, żeby nie była wąskim paskiem na Discordzie
+                card.style.width = '780px';
+                card.style.maxWidth = '780px';
+                card.style.background = '#ffffff';
+                card.style.padding = '16px';
+                card.setAttribute('data-shot-insider', 'true');
+                return card.innerText;
             }""")
 
-            if insider_box and insider_box["height"] > 100:
-                current_hash = get_hash(insider_box["text"])
+            if insider_text:
+                current_hash = get_hash(insider_text)
                 if state.get("insider_img_hash") != current_hash:
-                    await page.screenshot(
-                        path="insiderzy.png",
-                        clip={
-                            "x": max(0, insider_box["x"] - 4),
-                            "y": max(0, insider_box["y"] - 4),
-                            "width": insider_box["width"] + 8,
-                            "height": insider_box["height"] + 8
-                        },
-                        full_page=True
-                    )
+                    await page.locator("[data-shot-insider='true']").screenshot(path="insiderzy.png")
                     send_discord_image("📊 Insiderzy spółek USA — Aktualizacja", "insiderzy.png")
                     state["insider_img_hash"] = current_hash
         except Exception as e:
             print(f"Błąd Insiderzy: {e}")
 
-        # 2. TYLKO KARTA: KALENDARZ MAKRO (CAŁY MIESIĄC)
+        # 2. SZEROKI SCREEN KARTY: KALENDARZ MAKRO (CAŁY MIESIĄC)
         try:
             await page.evaluate("""() => {
                 const buttons = Array.from(document.querySelectorAll('button, [role="button"], span, div'));
@@ -94,14 +90,15 @@ async def scrape_capitalflow():
             }""")
             await page.wait_for_timeout(1200)
 
+            # Klikamy "Pokaż więcej", żeby rozwinąć cały miesiąc
             await page.evaluate("""() => {
                 const buttons = Array.from(document.querySelectorAll('button, [role="button"], span, div, a'));
-                const showAllBtn = buttons.find(b => b.textContent.trim().startsWith('Pokaż wszystkie'));
-                if (showAllBtn) showAllBtn.click();
+                const moreBtn = buttons.find(b => b.textContent.trim().startsWith('Pokaż więcej'));
+                if (moreBtn) moreBtn.click();
             }""")
             await page.wait_for_timeout(1200)
 
-            cal_box = await page.evaluate("""() => {
+            cal_text = await page.evaluate("""() => {
                 const header = Array.from(document.querySelectorAll('*')).find(e => e.textContent.trim() === 'Kalendarz makro');
                 if (!header) return null;
 
@@ -110,30 +107,32 @@ async def scrape_capitalflow():
                     card &&
                     card.parentElement &&
                     !card.parentElement.innerText.includes('Strach i chciwość') &&
-                    !card.parentElement.innerText.includes('Giełdy: dni bez sesji')
+                    card.parentElement.getBoundingClientRect().height < 900
                 ) {
                     card = card.parentElement;
                 }
                 if (!card) return null;
 
-                card.style.zoom = '1.45';
-                const rect = card.getBoundingClientRect();
-                return { x: rect.x, y: rect.y + window.scrollY, width: rect.width, height: rect.height, text: card.innerText };
+                // Ukrywamy dolny blok "Giełdy: dni bez sesji", żeby został sam Kalendarz Makro
+                Array.from(card.querySelectorAll('*')).forEach(el => {
+                    if (el.textContent.trim().startsWith('Giełdy: dni bez sesji') && el.parentElement) {
+                        el.parentElement.style.display = 'none';
+                    }
+                });
+
+                // Poszerzamy kalendarz na 760px, żeby na Discordzie był duży i czytelny
+                card.style.width = '760px';
+                card.style.maxWidth = '760px';
+                card.style.background = '#ffffff';
+                card.style.padding = '16px';
+                card.setAttribute('data-shot-calendar', 'true');
+                return card.innerText;
             }""")
 
-            if cal_box and cal_box["height"] > 150:
-                current_hash = get_hash(cal_box["text"])
+            if cal_text:
+                current_hash = get_hash(cal_text)
                 if state.get("calendar_img_hash") != current_hash:
-                    await page.screenshot(
-                        path="kalendarz.png",
-                        clip={
-                            "x": max(0, cal_box["x"] - 4),
-                            "y": max(0, cal_box["y"] - 4),
-                            "width": cal_box["width"] + 8,
-                            "height": min(2800, cal_box["height"] + 8)
-                        },
-                        full_page=True
-                    )
+                    await page.locator("[data-shot-calendar='true']").screenshot(path="kalendarz.png")
                     send_discord_image("📅 Kalendarz Makro (Cały Miesiąc)", "kalendarz.png")
                     state["calendar_img_hash"] = current_hash
         except Exception as e:
