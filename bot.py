@@ -210,3 +210,8 @@ async def scrape_capitalflow():
             print(f"Błąd przejścia do Wykresów: {e}")
 
         save_state(state)
+       await browser.close()
+
+if __name__ == "__main__":
+    asyncio.run(scrape_capitalflow())
+
