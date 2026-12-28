@@ -20,10 +20,19 @@ jobs:
         with:
           python-version: '3.11'
 
+      - name: Cache przeglądarki Playwright
+        id: playwright-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('bot.py') }}
+
       - name: Zainstaluj biblioteki i Chromium
         run: |
           pip install playwright requests
-          playwright install chromium
+          if [ "${{ steps.playwright-cache.outputs.cache-hit }}" != "true" ]; then
+            playwright install chromium
+          fi
           playwright install-deps
 
       - name: Uruchom skrypt bota
@@ -31,7 +40,7 @@ jobs:
           DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
         run: python bot.py
 
-      - name: Zapisz stan danych (brak duplikatów)
+      - name: Zapisz stan danych
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "bot@example.com"
