@@ -58,10 +58,10 @@ async def scrape_capitalflow():
                     card = card.parentElement;
                 }
                 if (!card) return null;
-                card.style.width = '760px';
-                card.style.maxWidth = '760px';
+                card.style.width = '820px';
+                card.style.maxWidth = '820px';
                 card.style.background = '#ffffff';
-                card.style.padding = '16px';
+                card.style.padding = '20px';
                 card.setAttribute('data-shot-insider', 'true');
                 return card.innerText;
             }""")
@@ -106,10 +106,10 @@ async def scrape_capitalflow():
                     }
                 });
 
-                card.style.width = '760px';
-                card.style.maxWidth = '760px';
+                card.style.width = '820px';
+                card.style.maxWidth = '820px';
                 card.style.background = '#ffffff';
-                card.style.padding = '16px';
+                card.style.padding = '20px';
                 card.setAttribute('data-shot-calendar', 'true');
                 return card.innerText;
             }""")
@@ -149,8 +149,8 @@ async def scrape_capitalflow():
                         chart_info = await page.evaluate("""(assetName) => {
                             const titleEl = Array.from(document.querySelectorAll('*')).find(e =>
                                 e.textContent.trim().startsWith(assetName) &&
-                                e.getBoundingClientRect().x > 180 &&
-                                e.getBoundingClientRect().y > 100
+                                e.getBoundingClientRect().x > 160 &&
+                                e.getBoundingClientRect().y > 160
                             );
                             const bottomCard = Array.from(document.querySelectorAll('*')).find(e => e.textContent.trim() === 'Profil wolumenu');
                             if (!titleEl || !bottomCard) return null;
@@ -160,15 +160,13 @@ async def scrape_capitalflow():
                                 card = card.parentElement;
                             }
 
-                            const topY = titleEl.getBoundingClientRect().y + window.scrollY - 14;
-                            const bottomY = card.getBoundingClientRect().bottom + window.scrollY + 14;
-                            const leftX = Math.max(195, titleEl.getBoundingClientRect().x - 14);
-                            const rightX = card.getBoundingClientRect().right + 14;
+                            const topY = titleEl.getBoundingClientRect().y + window.scrollY - 12;
+                            const bottomY = card.getBoundingClientRect().bottom + window.scrollY + 16;
 
                             return {
-                                x: leftX,
+                                x: 178,
                                 y: topY,
-                                width: rightX - leftX,
+                                width: 1245,
                                 height: bottomY - topY,
                                 text: card.parentElement ? card.parentElement.innerText : ''
                             };
@@ -199,10 +197,16 @@ async def scrape_capitalflow():
                                     clip={
                                         "x": chart_info["x"],
                                         "y": max(0, chart_info["y"]),
-                                        "width": min(1240, chart_info["width"]),
-                                        "height": min(1200, chart_info["height"])
+                                        "width": chart_info["width"],
+                                        "height": min(1100, chart_info["height"])
                                     },
                                     full_page=True
                                 )
                                 send_discord_image(naglowek, filename)
                                 state[key] = current_hash
+                except Exception as e:
+                    print(f"Błąd wykresu {aktywo}: {e}")
+        except Exception as e:
+            print(f"Błąd przejścia do Wykresów: {e}")
+
+        save_state(state)
