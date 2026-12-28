@@ -29,14 +29,14 @@ def send_discord_embed(title, description, color=3447003):
         return
     embed = {
         "title": title,
-        "description": description[:3900],
+        "description": description[:3950],
         "color": color,
-        "footer": {"text": "CapitalFlowAI Live Monitor"}
+        "footer": {"text": "CapitalFlowAI Live • Aktualizacja"}
     }
     requests.post(DISCORD_WEBHOOK_URL, json={"embeds": [embed]})
 
 def format_calendar_text(raw_text):
-    text = re.sub(r"Kalendarz makro.*?Najbliższe \d+ dni:.*?(pon\.|wt\.|śr\.|czw\.|pt\.|sob\.|niedz\.)", r"\1", raw_text)
+    text = re.sub(r"Kalendarz makro.*?(pon\.|wt\.|śr\.|czw\.|pt\.|sob\.|niedz\.)", r"\1", raw_text)
     text = text.split("Obserwacja, nie prognoza")[0]
     text = re.sub(r"([a-ząćęłńóśźż])([A-ZĄĆĘŁŃÓŚŹŻ])", r"\1\n\2", text)
     text = re.sub(r"(\d{1,2}:\d{2})([A-ZĄĆĘŁŃÓŚŹŻa-ząćęłńóśźż])", r"\1 — **\2**", text)
@@ -51,8 +51,10 @@ async def scrape_capitalflow():
         browser = await p.chromium.launch(headless=True)
         page = await browser.new_page(viewport={"width": 1440, "height": 1200})
 
-        await page.goto(URL, wait_until="networkidle", timeout=60000)
-        await page.wait_for_timeout(4000)
+        await page.route("**/*.{png,jpg,jpeg,gif,svg,woff,woff2}", lambda route: route.abort())
+
+        await page.goto(URL, wait_until="domcontentloaded", timeout=45000)
+        await page.wait_for_timeout(2500)
 
         # 1. INSIDERZY SPÓŁEK USA
         try:
@@ -60,7 +62,8 @@ async def scrape_capitalflow():
             lines = [l.strip() for l in full_text.split("\n") if l.strip()]
             for i, line in enumerate(lines):
                 if "Insiderzy spółek USA" in line:
-                    insider_block = "\n".join(lines[i:i+28])
+                    clean_insider = [l for l in lines[i:i+28] if "Dzień = data zgłoszenia" not in l]
+                    insider_block = "\n".join(clean_insider)
                     insider_hash = get_hash(insider_block)
                     if state.get("insider_hash") != insider_hash:
                         send_discord_embed(
@@ -74,29 +77,31 @@ async def scrape_capitalflow():
             print(f"Błąd Insiderzy: {e}")
 
         # 2. WYKRESY I FORMACJE POD WEJŚCIA
+        ignore_phrases = ("×", "Historia cen jest tu za krótka", "To opis wykresu", "Świece pokazują kontrakt")
+        keywords = (
+            "Trójkąt", "Klin", "Kanał", "Flaga", "RGR", "głowa z ramionami",
+            "Podwójne", "Wybicie", "Strefy zgodności", "Profil wolumenu"
+        )
+
         for aktywo in OBSERWOWANE_AKTYWA:
             try:
                 btn = page.get_by_text(aktywo, exact=True).first
                 if await btn.count() > 0:
                     await btn.click()
-                    await page.wait_for_timeout(1800)
+                    await page.wait_for_timeout(900)
 
                     page_text = await page.locator("body").inner_text()
                     lines = [l.strip() for l in page_text.split("\n") if l.strip()]
 
-                    keywords = [
-                        "Trójkąt", "Klin", "Kanał", "Flaga", "RGR", "głowa z ramionami",
-                        "Podwójne", "Wybicie", "Strefy zgodności", "Profil wolumenu"
-                    ]
                     clean_cards = []
                     used_indices = set()
 
                     for i, line in enumerate(lines):
-                        if i in used_indices or "×" in line:
+                        if i in used_indices or any(p in line for p in ignore_phrases):
                             continue
                         if any(k.lower() in line.lower() for k in keywords):
                             card = f"**• {line}**"
-                            if i + 1 < len(lines) and "×" not in lines[i + 1]:
+                            if i + 1 < len(lines) and not any(p in lines[i + 1] for p in ignore_phrases):
                                 card += f"\n  _{lines[i + 1]}_"
                                 used_indices.add(i + 1)
                             if card not in clean_cards:
@@ -116,21 +121,26 @@ async def scrape_capitalflow():
             except Exception as e:
                 print(f"Błąd {aktywo}: {e}")
 
-        # 3. KALENDARZ MAKRO (CAŁY MIESIĄC + ROZDZIELENIE WIERSZY)
+        # 3. KALENDARZ MAKRO (CAŁY MIESIĄC)
         try:
-            month_btn = page.get_by_role("button", name="Miesiąc", exact=True).first
-            if await month_btn.count() == 0:
-                month_btn = page.get_by_text("Miesiąc", exact=True).first
-            if await month_btn.count() > 0:
-                await month_btn.click()
-                await page.wait_for_timeout(1500)
+            clicked_month = await page.evaluate("""() => {
+                const buttons = Array.from(document.querySelectorAll('button, [role="button"], span, div'));
+                const monthBtn = buttons.find(el => el.textContent.trim() === 'Miesiąc');
+                if (monthBtn) {
+                    monthBtn.click();
+                    return true;
+                }
+                return false;
+            }""")
+            if clicked_month:
+                await page.wait_for_timeout(1200)
 
             cal_text = await page.evaluate("""() => {
                 const headers = Array.from(document.querySelectorAll('*')).filter(el => el.textContent.includes('Kalendarz makro'));
                 if (!headers.length) return '';
                 let container = headers[headers.length - 1].parentElement;
-                for (let i = 0; i < 4; i++) {
-                    if (container && container.parentElement && container.innerText.length < 400) {
+                for (let i = 0; i < 5; i++) {
+                    if (container && container.parentElement && container.innerText.length < 500) {
                         container = container.parentElement;
                     }
                 }
