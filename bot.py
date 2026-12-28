@@ -36,7 +36,7 @@ async def scrape_capitalflow():
 
     async with async_playwright() as p:
         browser = await p.chromium.launch(headless=True)
-        page = await browser.new_page(viewport={"width": 1440, "height": 2200}, device_scale_factor=2)
+        page = await browser.new_page(viewport={"width": 1440, "height": 2400}, device_scale_factor=2)
 
         await page.goto(URL, wait_until="networkidle", timeout=60000)
         await page.wait_for_timeout(3000)
@@ -49,7 +49,7 @@ async def scrape_capitalflow():
                 await page.wait_for_timeout(3000)
 
             # 1. TYLKO KARTA: INSIDERZY SPÓŁEK USA
-            insider_text = await page.evaluate("""() => {
+            insider_box = await page.evaluate("""() => {
                 const el = Array.from(document.querySelectorAll('*')).find(e => e.textContent.trim() === 'Insiderzy spółek USA');
                 if (!el) return null;
                 let card = el.parentElement;
@@ -57,87 +57,89 @@ async def scrape_capitalflow():
                     card &&
                     card.parentElement &&
                     !card.parentElement.innerText.includes('Kalendarz makro') &&
-                    card.parentElement.getBoundingClientRect().width < 850
+                    card.parentElement.getBoundingClientRect().height < 650
+                ) {
+                    card = card.parentElement;
+                }
+                if (!card) return null;
+                card.style.zoom = '1.35';
+                const rect = card.getBoundingClientRect();
+                return { x: rect.x, y: rect.y + window.scrollY, width: rect.width, height: rect.height, text: card.innerText };
+            }""")
+
+            if insider_box and insider_box["height"] > 100:
+                current_hash = get_hash(insider_box["text"])
+                if state.get("insider_img_hash") != current_hash:
+                    await page.screenshot(
+                        path="insiderzy.png",
+                        clip={
+                            "x": max(0, insider_box["x"] - 4),
+                            "y": max(0, insider_box["y"] - 4),
+                            "width": insider_box["width"] + 8,
+                            "height": insider_box["height"] + 8
+                        },
+                        full_page=True
+                    )
+                    send_discord_image("📊 Insiderzy spółek USA — Aktualizacja", "insiderzy.png")
+                    state["insider_img_hash"] = current_hash
+        except Exception as e:
+            print(f"Błąd Insiderzy: {e}")
+
+        # 2. TYLKO KARTA: KALENDARZ MAKRO (CAŁY MIESIĄC)
+        try:
+            await page.evaluate("""() => {
+                const buttons = Array.from(document.querySelectorAll('button, [role="button"], span, div'));
+                const monthBtn = buttons.find(b => b.textContent.trim() === 'Miesiąc');
+                if (monthBtn) monthBtn.click();
+            }""")
+            await page.wait_for_timeout(1200)
+
+            await page.evaluate("""() => {
+                const buttons = Array.from(document.querySelectorAll('button, [role="button"], span, div, a'));
+                const showAllBtn = buttons.find(b => b.textContent.trim().startsWith('Pokaż wszystkie'));
+                if (showAllBtn) showAllBtn.click();
+            }""")
+            await page.wait_for_timeout(1200)
+
+            cal_box = await page.evaluate("""() => {
+                const header = Array.from(document.querySelectorAll('*')).find(e => e.textContent.trim() === 'Kalendarz makro');
+                if (!header) return null;
+
+                let card = header.parentElement;
+                while (
+                    card &&
+                    card.parentElement &&
+                    !card.parentElement.innerText.includes('Strach i chciwość') &&
+                    !card.parentElement.innerText.includes('Giełdy: dni bez sesji')
                 ) {
                     card = card.parentElement;
                 }
                 if (!card) return null;
 
-                [card, ...Array.from(card.querySelectorAll('*'))].forEach(node => {
-                    const st = window.getComputedStyle(node);
-                    if (st.overflowY === 'auto' || st.overflowY === 'scroll' || st.maxHeight !== 'none') {
-                        node.style.maxHeight = 'none';
-                        node.style.height = 'auto';
-                        node.style.overflow = 'visible';
-                    }
-                });
-
-                card.setAttribute('data-shot-insider', 'true');
-                return card.innerText;
+                card.style.zoom = '1.45';
+                const rect = card.getBoundingClientRect();
+                return { x: rect.x, y: rect.y + window.scrollY, width: rect.width, height: rect.height, text: card.innerText };
             }""")
 
-            if insider_text:
-                current_hash = get_hash(insider_text)
-                if state.get("insider_img_hash") != current_hash:
-                    await page.locator("[data-shot-insider='true']").screenshot(path="insiderzy.png")
-                    send_discord_image("📊 Insiderzy spółek USA — Nowa transakcja", "insiderzy.png")
-                    state["insider_img_hash"] = current_hash
-        except Exception as e:
-            print(f"Błąd Insiderzy: {e}")
-
-        # 2. TYLKO KARTA: KALENDARZ MAKRO (CAŁY MIESIĄC — WAŻNE DANE)
-        try:
-            cal_ready = await page.evaluate("""() => {
-                const header = Array.from(document.querySelectorAll('*')).find(e => e.textContent.trim() === 'Kalendarz makro');
-                if (!header) return false;
-                let card = header.parentElement;
-                while (
-                    card &&
-                    card.parentElement &&
-                    !card.parentElement.innerText.includes('Insiderzy spółek USA') &&
-                    card.parentElement.getBoundingClientRect().width < 850
-                ) {
-                    card = card.parentElement;
-                }
-                if (!card) return false;
-
-                const btns = Array.from(card.querySelectorAll('button, [role="button"], span, div'));
-                const monthBtn = btns.find(b => b.textContent.trim() === 'Miesiąc');
-                if (monthBtn) monthBtn.click();
-
-                const highBtn = btns.find(b => b.textContent.trim() === 'Wysoka');
-                if (highBtn) highBtn.click();
-
-                card.setAttribute('data-shot-calendar', 'true');
-                return true;
-            }""")
-
-            if cal_ready:
-                await page.wait_for_timeout(1500)
-                final_cal_text = await page.evaluate("""() => {
-                    const card = document.querySelector("[data-shot-calendar='true']");
-                    if (!card) return null;
-                    [card, ...Array.from(card.querySelectorAll('*'))].forEach(el => {
-                        const st = window.getComputedStyle(el);
-                        if (st.overflowY === 'auto' || st.overflowY === 'scroll' || st.maxHeight !== 'none') {
-                            el.style.maxHeight = 'none';
-                            el.style.height = 'auto';
-                            el.style.overflow = 'visible';
-                        }
-                    });
-                    return card.innerText;
-                }""")
-
-                if final_cal_text:
-                    current_hash = get_hash(final_cal_text)
-                    if state.get("calendar_img_hash") != current_hash:
-                        await page.locator("[data-shot-calendar='true']").screenshot(path="kalendarz.png")
-                        send_discord_image("📅 Kalendarz Makro (Cały Miesiąc — Ważne dane)", "kalendarz.png")
-                        state["calendar_img_hash"] = current_hash
+            if cal_box and cal_box["height"] > 150:
+                current_hash = get_hash(cal_box["text"])
+                if state.get("calendar_img_hash") != current_hash:
+                    await page.screenshot(
+                        path="kalendarz.png",
+                        clip={
+                            "x": max(0, cal_box["x"] - 4),
+                            "y": max(0, cal_box["y"] - 4),
+                            "width": cal_box["width"] + 8,
+                            "height": min(2800, cal_box["height"] + 8)
+                        },
+                        full_page=True
+                    )
+                    send_discord_image("📅 Kalendarz Makro (Cały Miesiąc)", "kalendarz.png")
+                    state["calendar_img_hash"] = current_hash
         except Exception as e:
             print(f"Błąd Kalendarz: {e}")
 
-        # CZĘŚĆ B: TYLKO POSZCZEGÓLNE WYKRESY + 4 KARTY FORMACJI POD SPODEM
+        # CZĘŚĆ B: TYLKO WYKRESY + 4 KARTY FORMACJI POD SPODEM
         try:
             wykresy_btn = page.get_by_text("Wykresy", exact=True).first
             if await wykresy_btn.count() > 0:
